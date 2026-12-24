@@ -22,7 +22,16 @@ Tactical 3D chess-piece shooter for Godot 4.3+, designed for landscape Android s
 - `scripts/player/PlayerController.gd` — movement, FPS/TPS, hitboxes and damage.
 - `scripts/ui/HUDManager.gd` — menu, HUD, touch controls, buy menu and settings editors.
 
-PC testing: WASD, mouse, LMB/RMB, R reload, G grenade, E interact, B buy, V camera, Tab scoreboard, Esc pause. Touch controls are created at runtime.
+PC testing: WASD, mouse, LMB/RMB, R reload, G grenade, E interact, B buy, V camera, Tab scoreboard, Esc pause. Touch controls are created at runtime: the left side moves, the right side looks, and the buttons cover fire, walk, crouch, jump, grenades, interaction, buy, radio, camera and pause.
+
+## Validation
+
+```bash
+godot --headless --path . --editor --quit
+godot --headless --path . --quit-after 120
+```
+
+The project uses Godot 4.3 GDScript with static typing. Missing external assets are reported once per path and replaced by proxy meshes, flat PBR colors or silence; see [`assets/README.md`](assets/README.md) for the complete manifest and CC0 source links.
 
 ## Android debug APK
 

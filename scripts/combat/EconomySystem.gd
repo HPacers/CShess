@@ -43,7 +43,11 @@ func spend(fighter: PlayerController, amount: int) -> bool:
 
 
 func can_buy(fighter: PlayerController, item_id: String) -> bool:
+	if item_id == "knife_gold":
+		return false
 	if item_id in WeaponSystem.WEAPONS:
+		if game != null and game.game_mode == GameEngine.MODE_DEATHMATCH:
+			return true
 		var d: Dictionary = WeaponSystem.WEAPONS[item_id]
 		if d.has("teams") and not (fighter.team in d["teams"]):
 			return false
@@ -62,7 +66,7 @@ func buy(fighter: PlayerController, item_id: String) -> bool:
 		return false
 	if item_id in WeaponSystem.WEAPONS:
 		var d: Dictionary = WeaponSystem.WEAPONS[item_id]
-		if not spend(fighter, int(d["price"])):
+		if (game == null or game.game_mode != GameEngine.MODE_DEATHMATCH) and not spend(fighter, int(d["price"])):
 			return false
 		fighter.weapons.give_weapon(item_id)
 		fighter.weapons.switch_to(item_id)

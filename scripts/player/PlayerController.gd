@@ -46,10 +46,12 @@ var interaction_held := false
 var interaction_pressed := false
 var touch_interaction_held := false
 var touch_crouch_held := false
+var touch_walk_held := false
 var _aimbot_next := 0.0
 var heavy_attack := false
 var _trigger_was_held := false
 var _step_timer := 0.0
+var _step_cooldown := 0.0
 var _float_time := 0.0
 var _crouch_amount := 0.0
 var _death_effect_done := false
@@ -67,7 +69,7 @@ func setup(game_ref: GameEngine, team_ref: int, local_ref: bool, kind_ref: Strin
 	global_position = spawn_position
 	name = "Fighter_" + name_ref
 	collision_layer = PhysicsHelper.LAYER_PLAYER
-	collision_mask = PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE | PhysicsHelper.LAYER_PLAYER
+	collision_mask = PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE
 	floor_snap_length = 0.35
 	floor_max_angle = deg_to_rad(50.0)
 	_collision_shape = CollisionShape3D.new()
@@ -81,10 +83,6 @@ func setup(game_ref: GameEngine, team_ref: int, local_ref: bool, kind_ref: Strin
 	visual.name = "Visual"
 	add_child(visual)
 	figure = AssetManager.instantiate_figure(figure_kind, team)
-	var proxy := figure.has_meta("asset_proxy")
-	if not proxy:
-		var base_height := float(AssetManager.FIGURE_HEIGHTS.get(figure_kind, 1.2))
-		figure.scale *= 1.8 / maxf(base_height, 0.1)
 	visual.add_child(figure)
 	_create_hitboxes()
 	_create_camera()
@@ -145,6 +143,8 @@ func _apply_camera_mode() -> void:
 	spring_arm.spring_length = 3.5 if third_person else 0.0
 	spring_arm.position.y = 1.5 if third_person else 1.62
 	camera.position = Vector3.ZERO if third_person else Vector3(0.0, 0.0, -0.05)
+	if weapons != null:
+		weapons.update_world_weapon_visibility()
 
 
 func switch_camera() -> void:
@@ -197,18 +197,29 @@ func apply_blind(duration: float) -> void:
 	blind_timer = maxf(blind_timer, duration)
 
 
+func toggle_crouch() -> void:
+	crouch_requested = not crouch_requested
+
+
 func noise(_pos: Vector3, radius: float) -> void:
 	if game != null:
-		game.noise(global_position, radius)
+		game.noise(global_position, radius, self)
 
 
 func fire_bullet(origin: Vector3, direction: Vector3, weapon_def: Dictionary, _aim_origin: Vector3) -> void:
-	var dir := direction
+	var dir := direction.normalized()
 	var space := get_world_3d().direct_space_state
 	var max_distance := float(weapon_def.get("range", 100.0))
 	var trace := PhysicsHelper.shot_trace(space, origin, origin + dir * max_distance, int(weapon_def.get("penetration", 0)))
 	var trace_end: Vector3 = trace["end"]
-	var hit := PhysicsHelper.ray(space, origin, trace_end, PhysicsHelper.LAYER_HITBOX, true)
+	var query := PhysicsRayQueryParameters3D.create(origin, trace_end, PhysicsHelper.LAYER_HITBOX)
+	query.collide_with_areas = true
+	query.collide_with_bodies = false
+	var excluded: Array[RID] = [get_rid()]
+	for area in hitboxes.values():
+		excluded.append((area as Area3D).get_rid())
+	query.exclude = excluded
+	var hit := space.intersect_ray(query)
 	if not hit.is_empty():
 		var area := hit.get("collider") as Area3D
 		if area != null and area.has_meta("fighter"):
@@ -302,18 +313,18 @@ func _physics_process(delta: float) -> void:
 		return
 	if blind_timer > 0.0:
 		blind_timer = maxf(blind_timer - delta, 0.0)
-	if game.state != game.GameState.LIVE:
+	if game.state != GameEngine.GameState.LIVE:
 		velocity = Vector3.ZERO
+		interaction_pressed = false
+		fire_pressed = false
 		return
 	if is_local:
 		_read_local_input()
 	var direction := Vector3.ZERO
 	if move_input.length() > 0.05:
 		direction = (transform.basis * Vector3(move_input.x, 0.0, move_input.y)).normalized()
-	walking = walk_requested or (is_local and Input.is_action_pressed("walk"))
+	walking = walk_requested or touch_walk_held or (is_local and Input.is_action_pressed("walk"))
 	crouching = crouch_requested or touch_crouch_held
-	if is_local and bool(SettingsManager.get_value("crouch_toggle")):
-		crouching = crouching or Input.is_action_pressed("crouch")
 	var speed := 5.6
 	if walking:
 		speed = 2.4
@@ -341,16 +352,34 @@ func _physics_process(delta: float) -> void:
 
 
 func _try_step_up(delta: float) -> void:
-	if not is_on_floor() or move_input.length() < 0.1:
+	_step_cooldown = maxf(_step_cooldown - delta, 0.0)
+	if _step_cooldown > 0.0 or not is_on_floor() or move_input.length() < 0.1:
 		return
 	var motion := Vector3(velocity.x, 0.0, velocity.z) * delta
 	if motion.length() < 0.001 or not test_move(global_transform, motion):
 		return
+	var probe := motion.normalized() * 0.45
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 0.58, 0.0) + probe,
+		global_position + Vector3(0.0, -0.08, 0.0) + probe,
+		PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE,
+		[get_rid()]
+	)
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return
+	var floor_y := (hit["position"] as Vector3).y
+	var rise := floor_y - global_position.y
+	if rise <= 0.06 or rise > 0.48:
+		return
 	var raised := global_transform
-	raised.origin.y += 0.35
-	if not test_move(raised, motion):
-		global_position.y += 0.35
-		velocity.y = 0.2
+	raised.origin.y = floor_y + 0.025
+	if test_move(raised, motion):
+		return
+	global_position.y = raised.origin.y
+	velocity.y = 0.0
+	_step_cooldown = 0.12
 
 
 func _read_local_input() -> void:
@@ -358,13 +387,17 @@ func _read_local_input() -> void:
 	move_input = (keyboard + move_input).limit_length(1.0)
 	if Input.is_action_just_pressed("jump"):
 		jump_requested = true
-	if Input.is_action_just_pressed("crouch") and not bool(SettingsManager.get_value("crouch_toggle")):
-		crouch_requested = not crouch_requested
-	elif Input.is_action_pressed("crouch") and bool(SettingsManager.get_value("crouch_toggle")):
+	var crouch_toggle := bool(SettingsManager.get_value("crouch_toggle"))
+	if Input.is_action_just_pressed("crouch"):
+		if crouch_toggle:
+			toggle_crouch()
+		else:
+			crouch_requested = true
+	elif not crouch_toggle:
+		crouch_requested = Input.is_action_pressed("crouch")
+	if touch_crouch_held:
 		crouch_requested = true
-	else:
-		crouch_requested = false
-	walk_requested = Input.is_action_pressed("walk")
+	walk_requested = Input.is_action_pressed("walk") or touch_walk_held
 	if Input.is_action_just_pressed("reload") and weapons != null:
 		weapons.start_reload()
 	if Input.is_action_just_pressed("zoom") and weapons != null:
@@ -416,6 +449,10 @@ func _update_crouch(delta: float) -> void:
 	var height := lerpf(STAND_HEIGHT, CROUCH_HEIGHT, _crouch_amount)
 	_capsule_shape.height = height
 	_collision_shape.position.y = height * 0.5
+	if hitboxes.has("head"):
+		(hitboxes["head"] as Area3D).position.y = 1.62 - _crouch_amount * 0.45
+	if hitboxes.has("body"):
+		(hitboxes["body"] as Area3D).position.y = 1.0 - _crouch_amount * 0.25
 	if spring_arm != null:
 		spring_arm.position.y = (1.5 if third_person else 1.62) - _crouch_amount * 0.45
 
@@ -468,12 +505,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mouse.button_index == MOUSE_BUTTON_LEFT:
 			fire_held = mouse.pressed
 			fire_pressed = mouse.pressed
-		elif mouse.button_index == MOUSE_BUTTON_RIGHT and mouse.pressed and weapons != null:
-			weapons.toggle_zoom()
 	elif event is InputEventKey and not event.pressed:
-		if (event as InputEventKey).physical_keycode == KEY_H:
+		var released_key := event as InputEventKey
+		if released_key.physical_keycode == KEY_H:
 			heavy_attack = false
 			fire_held = false
+		elif released_key.physical_keycode == KEY_TAB and game.hud != null:
+			game.hud.toggle_scoreboard(false)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var key := event as InputEventKey
 		match key.physical_keycode:
@@ -494,19 +532,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_B:
 				if game.hud != null:
 					game.hud.toggle_buy_menu()
-			KEY_TAB:
-				if game.hud != null:
-					game.hud.toggle_scoreboard(true)
 			KEY_ESCAPE:
 				if game.hud != null:
 					game.hud.toggle_pause()
 
 
 func _input(event: InputEvent) -> void:
-	if is_local and event is InputEventKey and event.pressed and not event.echo:
-		if (event as InputEventKey).physical_keycode == KEY_TAB:
-			if game.hud != null:
-				game.hud.toggle_scoreboard(true)
+	if is_local and event is InputEventKey and not event.echo:
+		if (event as InputEventKey).physical_keycode == KEY_TAB and game.hud != null:
+			game.hud.toggle_scoreboard(event.pressed)
 
 
 func _select_slot(slot: int) -> void:

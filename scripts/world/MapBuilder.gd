@@ -28,6 +28,15 @@ var _mats: Dictionary = {}
 func build(id: String, tex_quality: int) -> void:
 	map_id = id
 	quality = tex_quality
+	sites.clear()
+	spawns = {"T": [], "CT": []}
+	callouts.clear()
+	radar_rects.clear()
+	nav_nodes.clear()
+	nav_links.clear()
+	_nav_ids.clear()
+	_mats.clear()
+	astar.clear()
 	match id:
 		"de_dust2":
 			_build_dust2()
@@ -167,7 +176,12 @@ func add_stairs(base: Vector3, along_x: bool, dir: float, steps: int, step_h: fl
 
 
 func add_ramp(pos: Vector3, size: Vector3, pitch: float, tex: String) -> void:
-	add_box(pos, size, tex, {"rot": Vector3(pitch, 0.0, 0.0)})
+	var angle := pitch
+	if absf(angle) < 0.01:
+		var rise := minf(2.4, size.z * 0.45)
+		angle = atan2(rise, maxf(size.z, 0.1))
+	var slope_length := sqrt(size.z * size.z + pow(size.z * tan(angle), 2.0))
+	add_box(pos, Vector3(size.x, size.y, slope_length), tex, {"rot": Vector3(angle, 0.0, 0.0)})
 
 
 func add_site(id: String, pos: Vector3, size: Vector3) -> void:
@@ -236,6 +250,16 @@ func site_at(pos: Vector3) -> String:
 	return ""
 
 
+func in_spawn_zone(team: int, pos: Vector3, swapped: bool = false) -> bool:
+	var key := "T" if team == 0 else "CT"
+	if swapped:
+		key = "CT" if team == 0 else "T"
+	for spawn in spawns.get(key, []):
+		if pos.distance_to(spawn) < 5.0:
+			return true
+	return false
+
+
 func _finalize_nav() -> void:
 	astar.clear()
 	var id := 0
@@ -263,7 +287,10 @@ func find_path(from: Vector3, to: Vector3) -> PackedVector3Array:
 	var b := nearest_nav_point(to)
 	if a < 0 or b < 0:
 		return PackedVector3Array()
-	return astar.get_point_path(a, b)
+	var points := astar.get_point_path(a, b)
+	if points.size() > 1:
+		points.remove_at(0)
+	return points
 
 
 # ------------------------------------------------------------------ de_inferno
@@ -320,6 +347,10 @@ func _build_inferno() -> void:
 	add_stairs(Vector3(-16.0, 0.0, 14.0), true, -1.0, 4, 0.38, 0.6, 3.0, "cobblestone")
 	add_arch(Vector3(-14.0, 0.0, 6.0), 4.0, 3.6, "plaster", false)
 	add_arch(Vector3(-24.0, 0.0, -2.0), 4.0, 3.6, "plaster", true)
+	add_prop(Vector3(27.0, 1.7, -12.0), Vector3(0.8, 3.4, 0.8), "column", "plaster", {"radar": true})
+	add_prop(Vector3(-20.0, 0.35, 10.0), Vector3(2.4, 0.7, 2.4), "fountain", "cobblestone")
+	add_prop(Vector3(14.0, 0.6, 16.0), Vector3(1.2, 1.2, 1.2), "crate", "wood", {"radar": true})
+	add_prop(Vector3(-14.0, 0.55, 6.0), Vector3(0.9, 1.1, 0.9), "barrel", "metal")
 	# B lane house with tiled roof
 	add_box(Vector3(-22.0, 1.75, -10.0), Vector3(10.0, 3.5, 8.0), "plaster", {"radar": true})
 	add_box(Vector3(-22.0, 3.7, -10.0), Vector3(11.0, 0.4, 9.0), "roof")
@@ -399,6 +430,9 @@ func _build_dust2() -> void:
 	add_box(Vector3(-10.0, 3.6, -2.0), Vector3(8.0, 0.4, 12.0), "sandstone_plaster")
 	add_box(Vector3(-20.0, 0.6, -8.0), Vector3(2.0, 1.2, 2.0), "sandstone", {"radar": true})
 	add_arch(Vector3(-14.0, 0.0, 4.0), 4.0, 3.4, "sandstone_plaster", false)
+	add_prop(Vector3(26.0, 0.55, -12.0), Vector3(0.9, 1.1, 0.9), "barrel", "metal", {"radar": true})
+	add_prop(Vector3(-20.0, 1.8, -12.0), Vector3(0.7, 3.6, 0.7), "column", "sandstone_plaster")
+	add_prop(Vector3(-12.0, 0.6, -8.0), Vector3(1.2, 1.2, 1.2), "crate", "wood", {"radar": true})
 	add_box(Vector3(22.0, 1.5, -18.4), Vector3(4.0, 3.0, 0.2), "graffiti_a", {"no_collision": true})
 	add_box(Vector3(-20.0, 1.5, -17.4), Vector3(4.0, 3.0, 0.2), "graffiti_b", {"no_collision": true})
 	# Callouts
@@ -476,6 +510,9 @@ func _build_mirage() -> void:
 	add_site("B", Vector3(-20.0, 0.0, -10.0), Vector3(12.0, 4.0, 12.0))
 	add_box(Vector3(-20.0, 0.6, -10.0), Vector3(2.0, 1.2, 2.0), "sandstone_plaster", {"radar": true})
 	add_arch(Vector3(-14.0, 0.0, -4.0), 4.0, 3.6, "plaster", false)
+	add_prop(Vector3(3.0, 1.5, 0.0), Vector3(0.7, 3.0, 0.7), "column", "plaster")
+	add_prop(Vector3(-20.0, 0.35, -10.0), Vector3(2.4, 0.7, 2.4), "fountain", "sandstone_plaster")
+	add_prop(Vector3(8.0, 3.35, 4.0), Vector3(1.2, 0.7, 1.2), "crate", "wood", {"radar": true})
 	add_box(Vector3(20.0, 1.5, -16.4), Vector3(4.0, 3.0, 0.2), "graffiti_a", {"no_collision": true})
 	add_box(Vector3(-20.0, 1.5, -16.4), Vector3(4.0, 3.0, 0.2), "graffiti_b", {"no_collision": true})
 	# Callouts
@@ -509,7 +546,10 @@ func _build_mirage() -> void:
 
 func _build_nuke() -> void:
 	set_radar_bounds(Vector2(-30.0, -24.0), Vector2(30.0, 24.0))
-	add_box(Vector3(0.0, -0.25, 0.0), Vector3(60.0, 0.5, 48.0), "concrete", {"uv": Vector3(15.0, 12.0, 1.0)})
+	add_box(Vector3(0.0, -0.25, 13.0), Vector3(60.0, 0.5, 22.0), "concrete", {"uv": Vector3(15.0, 6.0, 1.0)})
+	add_box(Vector3(0.0, -0.25, -21.0), Vector3(60.0, 0.5, 6.0), "concrete", {"uv": Vector3(15.0, 2.0, 1.0)})
+	add_box(Vector3(11.0, -0.25, -8.0), Vector3(38.0, 0.5, 20.0), "concrete", {"uv": Vector3(10.0, 5.0, 1.0)})
+	add_box(Vector3(-29.0, -0.25, -8.0), Vector3(2.0, 0.5, 20.0), "concrete", {"uv": Vector3(1.0, 5.0, 1.0)})
 	for side in [-1.0, 1.0]:
 		add_box(Vector3(side * 29.5, 3.0, 0.0), Vector3(1.0, 6.0, 48.0), "concrete", {"radar": true})
 		add_box(Vector3(0.0, 3.0, side * 23.5), Vector3(60.0, 6.0, 1.0), "concrete", {"radar": true})
@@ -541,8 +581,10 @@ func _build_nuke() -> void:
 	# Lower level site B (west, -3m) with ramp down
 	add_box(Vector3(-18.0, -3.25, -8.0), Vector3(20.0, 0.5, 20.0), "concrete", {"uv": Vector3(5.0, 5.0, 1.0)})
 	add_site("B", Vector3(-18.0, -3.0, -8.0), Vector3(14.0, 4.0, 14.0))
-	add_box(Vector3(-8.0, -1.5, -8.0), Vector3(0.6, 3.0, 20.0), "concrete", {"radar": true})
+	add_box(Vector3(-8.0, -1.5, -10.0), Vector3(0.6, 3.0, 16.0), "concrete", {"radar": true})
+	add_box(Vector3(-8.0, -1.5, 1.5), Vector3(0.6, 3.0, 1.0), "concrete", {"radar": true})
 	add_box(Vector3(-28.0, -1.5, -8.0), Vector3(0.6, 3.0, 20.0), "concrete", {"radar": true})
+	add_stairs(Vector3(-18.0, -3.0, 0.0), true, 1.0, 12, 0.25, 0.8, 3.0, "concrete")
 	add_ramp(Vector3(-4.0, -1.5, 0.0), Vector3(4.0, 0.3, 12.0), 0.42, "concrete")
 	add_box(Vector3(-18.0, -2.4, -8.0), Vector3(2.4, 1.2, 2.4), "metal", {"radar": true})
 	add_box(Vector3(-18.0, 0.2, -16.0), Vector3(20.0, 0.4, 4.0), "concrete")
@@ -550,6 +592,9 @@ func _build_nuke() -> void:
 	add_box(Vector3(0.0, 1.5, 2.0), Vector3(10.0, 3.0, 0.6), "metal", {"radar": true})
 	add_box(Vector3(0.0, 1.5, 2.4), Vector3(4.0, 1.2, 0.1), "graffiti_b", {"no_collision": true})
 	add_arch(Vector3(0.0, 0.0, -6.0), 6.0, 4.0, "concrete", true)
+	add_prop(Vector3(27.0, 0.55, -8.0), Vector3(0.9, 1.1, 0.9), "barrel", "metal", {"radar": true})
+	add_prop(Vector3(8.0, 3.0, -8.0), Vector3(0.7, 6.0, 0.7), "column", "metal")
+	add_prop(Vector3(-18.0, -2.4, -8.0), Vector3(1.4, 1.2, 1.4), "crate", "metal")
 	add_box(Vector3(18.0, 1.5, -18.4), Vector3(4.0, 3.0, 0.2), "graffiti_a", {"no_collision": true})
 	# Callouts
 	add_callout("A1 — Плент A", Vector3(18.0, 0.0, -8.0), 9.0)

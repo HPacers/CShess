@@ -21,6 +21,7 @@ var orientation_overlay: Control
 var flash_overlay: ColorRect
 var blind_overlay: ColorRect
 var scope_overlay: Control
+var viewmodel_display: TextureRect
 var scoreboard: Panel
 var score_grid: GridContainer
 var round_banner: Label
@@ -230,6 +231,13 @@ func _build_game_hud() -> void:
 	game_hud.add_child(killfeed)
 	crosshair = _full_control(game_hud)
 	crosshair.draw.connect(_draw_crosshair.bind(crosshair))
+	viewmodel_display = TextureRect.new()
+	viewmodel_display.position = Vector2(760, 350)
+	viewmodel_display.size = Vector2(480, 270)
+	viewmodel_display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	viewmodel_display.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	viewmodel_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	game_hud.add_child(viewmodel_display)
 	hp_label = _label(game_hud, "HP 100", Rect2(24, 610, 220, 38), 26)
 	armor_label = _label(game_hud, "Броня 0", Rect2(24, 650, 220, 30), 18)
 	money_label = _label(game_hud, "$800", Rect2(24, 680, 220, 30), 22)
@@ -296,6 +304,8 @@ func _build_touch_controls() -> void:
 	_touch_button("crouch", "ПРИСЕСТЬ", Rect2(900, 510, 160, 60))
 	_touch_button("jump", "ПРЫЖОК", Rect2(730, 610, 140, 60))
 	_touch_button("grenade", "ГРАНАТА", Rect2(730, 530, 140, 60))
+	_touch_button("walk", "ТИХИЙ ШАГ", Rect2(400, 470, 140, 50))
+	_touch_button("drop", "ВЫБРОС", Rect2(560, 470, 150, 50))
 	_touch_button("interact", "ДЕЙСТВИЕ", Rect2(560, 610, 150, 60))
 	_touch_button("buy", "ЗАКУПКА", Rect2(560, 530, 150, 60))
 	_touch_button("inspect", "ОСМОТР", Rect2(400, 610, 140, 60))
@@ -553,6 +563,9 @@ func show_main_menu() -> void:
 	pause_panel.visible = false
 	play_panel.visible = false
 	stats_panel.visible = false
+	scoreboard.visible = false
+	scope_overlay.visible = false
+	viewmodel_display.visible = false
 
 
 func show_game() -> void:
@@ -568,6 +581,8 @@ func update_hud() -> void:
 	if game == null or game.local_player == null or not is_instance_valid(game.local_player):
 		return
 	var player := game.local_player
+	if buy_panel.visible and (not player.alive or game.state not in [GameEngine.GameState.FREEZE, GameEngine.GameState.LIVE] or (game.game_mode != GameEngine.MODE_DEATHMATCH and game.state == GameEngine.GameState.LIVE and game.map_builder != null and not game.map_builder.in_spawn_zone(player.team, player.global_position, game.side_swap))):
+		buy_panel.visible = false
 	hp_label.text = "HP %d" % player.health
 	armor_label.text = "Броня %d%s" % [player.armor, " + Шлем" if player.has_helmet else ""]
 	money_label.text = "$%d" % game.economy.get_money(player)
@@ -583,6 +598,11 @@ func update_hud() -> void:
 		fps_label.text = "%d FPS  %.1f ms" % [Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0)]
 	scope_overlay.visible = player.weapons != null and player.weapons.zoom_active and player.weapons.current_id == "awp"
 	crosshair.visible = not scope_overlay.visible
+	if player.weapons != null:
+		var viewport := player.weapons.get_viewmodel_viewport()
+		if viewport != null:
+			viewmodel_display.texture = viewport.get_texture()
+	viewmodel_display.visible = player.weapons != null and not player.third_person and not scope_overlay.visible
 	radar.queue_redraw()
 	crosshair.queue_redraw()
 	if scoreboard.visible:
@@ -607,6 +627,14 @@ func _team_status_text() -> String:
 	return "ЧЁРНЫЕ: " + t + "\nБЕЛЫЕ: " + ct
 
 
+func _radar_point(center: Vector2, world: Vector2, bounds: Rect2, scale_factor: float, radius: float) -> Vector2:
+	var point := center + (world - bounds.get_center()) * scale_factor
+	var offset := point - center
+	if offset.length() > radius:
+		point = center + offset.normalized() * radius
+	return point
+
+
 func _draw_radar(control: Control) -> void:
 	var center := control.size * 0.5
 	var radius := minf(center.x, center.y) - 4.0
@@ -620,16 +648,24 @@ func _draw_radar(control: Control) -> void:
 		var pos: Vector2 = rect["pos"]
 		var size: Vector2 = rect["size"]
 		var top_left := center + (pos - bounds.get_center() - size * 0.5) * scale_factor
-		control.draw_rect(Rect2(top_left, size * scale_factor), Color(0.35, 0.5, 0.4, 0.8), true)
+		var rect_size := size * scale_factor
+		var corners := [top_left, top_left + Vector2(rect_size.x, 0.0), top_left + rect_size, top_left + Vector2(0.0, rect_size.y)]
+		var inside := true
+		for corner in corners:
+			if corner.distance_to(center) > radius:
+				inside = false
+				break
+		if inside:
+			control.draw_rect(Rect2(top_left, rect_size), Color(0.35, 0.5, 0.4, 0.8), true)
 	for site in game.map_builder.sites.keys():
 		var site_pos: Vector3 = game.map_builder.sites[site]["pos"]
-		var point := center + (Vector2(site_pos.x, site_pos.z) - Vector2(bounds.get_center().x, bounds.get_center().y)) * scale_factor
+		var point := _radar_point(center, Vector2(site_pos.x, site_pos.z), bounds, scale_factor, radius)
 		control.draw_circle(point, 9.0, Color(0.9, 0.75, 0.2, 0.8))
 		control.draw_string(ThemeDB.fallback_font, point + Vector2(-5, 5), site, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 	if game.local_player == null:
 		return
 	var player := game.local_player
-	var player_point := center + (Vector2(player.global_position.x, player.global_position.z) - Vector2(bounds.get_center().x, bounds.get_center().y)) * scale_factor
+	var player_point := _radar_point(center, Vector2(player.global_position.x, player.global_position.z), bounds, scale_factor, radius)
 	var forward := Vector2(-sin(player.yaw), -cos(player.yaw))
 	var side := Vector2(forward.y, -forward.x)
 	control.draw_colored_polygon(PackedVector2Array([player_point + forward * 10.0, player_point - forward * 5.0 + side * 5.0, player_point - forward * 5.0 - side * 5.0]), Color(0.3, 1.0, 0.4))
@@ -637,13 +673,13 @@ func _draw_radar(control: Control) -> void:
 		if fighter == player or not fighter.alive:
 			continue
 		var distance := player.global_position.distance_to(fighter.global_position)
-		if fighter.team != player.team and distance > 25.0:
+		if fighter.team != player.team and (distance > 25.0 or ((player.walking or player.crouching) and distance > 8.0)):
 			continue
-		var point := center + (Vector2(fighter.global_position.x, fighter.global_position.z) - Vector2(bounds.get_center().x, bounds.get_center().y)) * scale_factor
+		var point := _radar_point(center, Vector2(fighter.global_position.x, fighter.global_position.z), bounds, scale_factor, radius)
 		control.draw_circle(point, 4.0, Color(0.3, 1.0, 0.4) if fighter.team == player.team else Color(1.0, 0.25, 0.2))
 	if game.planted_bomb != null and is_instance_valid(game.planted_bomb):
 		var bomb_pos: Vector3 = game.planted_bomb.global_position
-		var point := center + (Vector2(bomb_pos.x, bomb_pos.z) - Vector2(bounds.get_center().x, bounds.get_center().y)) * scale_factor
+		var point := _radar_point(center, Vector2(bomb_pos.x, bomb_pos.z), bounds, scale_factor, radius)
 		control.draw_circle(point, 6.0, Color.RED)
 
 
@@ -669,7 +705,8 @@ func _draw_crosshair(control: Control) -> void:
 		for direction in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 			control.draw_line(center + direction * 8.0, center + direction * 18.0, hit_color, 3.0)
 	if _damage_time > 0.0 and game.local_player != null:
-		var angle := _damage_direction.angle()
+		var forward := Vector2(-sin(game.local_player.yaw), -cos(game.local_player.yaw))
+		var angle := _damage_direction.angle() - forward.angle() - PI * 0.5
 		control.draw_arc(center, 100.0, angle - 0.35, angle + 0.35, 20, Color(1, 0.1, 0.1, _damage_time), 6.0)
 
 
@@ -744,8 +781,11 @@ func set_interaction_progress(value: float, text: String) -> void:
 	interaction_label.visible = value > 0.0
 
 
-func show_round_end(winner: int, reason: String, _mvp: PlayerController) -> void:
-	round_banner.text = "ROUND WIN — %s ПОБЕДИЛИ\n%s" % [GameEngine.TEAM_NAMES[winner], reason]
+func show_round_end(winner: int, reason: String, mvp: PlayerController) -> void:
+	var mvp_text := ""
+	if mvp != null:
+		mvp_text = "\nMVP: %s — %d очков" % [mvp.display_name, mvp.score]
+	round_banner.text = "ROUND WIN — %s ПОБЕДИЛИ\n%s%s" % [GameEngine.TEAM_NAMES[winner], reason, mvp_text]
 	round_banner.visible = true
 
 
@@ -768,6 +808,8 @@ func refresh_buy_menu() -> void:
 	for child in buy_grid.get_children():
 		child.queue_free()
 	for id in WeaponSystem.WEAPONS.keys():
+		if id == "knife_gold":
+			continue
 		var weapon: Dictionary = WeaponSystem.WEAPONS[id]
 		var button := Button.new()
 		button.text = "%s\n$%d" % [weapon["name"], weapon["price"]]
@@ -840,7 +882,7 @@ func _on_slider_changed(value: float, key: String) -> void:
 		crosshair.queue_redraw()
 	else:
 		SettingsManager.set_value(key, value)
-		if key in ["scale_3d", "shadows", "msaa", "fps_limit", "draw_distance", "fov"]:
+		if key in ["scale_3d", "shadows", "msaa", "fps_limit", "draw_distance", "fov", "anisotropy"]:
 			game.apply_graphics_settings()
 
 
@@ -856,6 +898,10 @@ func _on_check_changed(pressed: bool, key: String) -> void:
 			for entry in touch_buttons:
 				if entry["action"] == "fire_left":
 					entry["button"].visible = pressed
+		if key in ["mipmaps", "anisotropy"]:
+			game.apply_graphics_settings()
+		if key == "left_handed" and game.local_player != null and game.local_player.weapons != null:
+			game.local_player.weapons._rebuild_viewmodel()
 
 
 func _on_option_changed(index: int, key: String) -> void:
@@ -868,6 +914,9 @@ func _on_option_changed(index: int, key: String) -> void:
 		SettingsManager.set_value(key, values[key][index])
 	if key in ["shadows", "msaa", "fps_limit"]:
 		game.apply_graphics_settings()
+	if key == "default_view" and game.local_player != null:
+		game.local_player.third_person = index == 1
+		game.local_player._apply_camera_mode()
 
 
 func _on_crosshair_color(index: int) -> void:
@@ -1081,8 +1130,18 @@ func _set_touch_action(action: String, pressed: bool) -> void:
 			if pressed:
 				player.interaction_pressed = true
 		"crouch":
-			player.touch_crouch_held = pressed
-			player.crouch_requested = pressed
+			if bool(SettingsManager.get_value("crouch_toggle")):
+				if pressed:
+					player.toggle_crouch()
+			else:
+				player.touch_crouch_held = pressed
+				player.crouch_requested = pressed
+		"walk":
+			player.touch_walk_held = pressed
+			player.walk_requested = pressed
+		"drop":
+			if pressed:
+				player.drop_weapon()
 		"jump":
 			if pressed:
 				player.jump_requested = true

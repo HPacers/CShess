@@ -42,17 +42,23 @@ func throw_grenade(fighter: PlayerController, kind: String) -> void:
 	body.linear_velocity = dir * 14.0 + Vector3(0.0, 4.0, 0.0) + fighter.velocity * 0.5
 	body.angular_velocity = Vector3(randf(), randf(), randf()) * 6.0
 	game.add_child(body)
-	var entry := {"body": body, "kind": kind, "fuse": 1.8 if kind != "fire" else 3.0, "thrower": fighter}
+	var entry := {"body": body, "kind": kind, "fuse": 1.8 if kind != "fire" else 3.0, "thrower": fighter, "last_bounce": -1.0}
 	active.append(entry)
-	if kind == "fire":
-		body.contact_monitor = true
-		body.max_contacts_reported = 4
-		body.body_entered.connect(_on_grenade_contact.bind(entry))
+	body.contact_monitor = true
+	body.max_contacts_reported = 4
+	body.body_entered.connect(_on_grenade_contact.bind(entry))
 
 
 func _on_grenade_contact(_body: Node, entry: Dictionary) -> void:
-	if active.has(entry):
+	if not active.has(entry):
+		return
+	if entry["kind"] == "fire":
 		entry["fuse"] = minf(float(entry["fuse"]), 0.05)
+	elif game.time - float(entry["last_bounce"]) > 0.08:
+		entry["last_bounce"] = game.time
+		var body := entry["body"] as RigidBody3D
+		if is_instance_valid(body):
+			AudioEngine.play_3d(&"grenade_bounce", body.global_position, -10.0)
 
 
 func _process(delta: float) -> void:

@@ -23,6 +23,7 @@ var map_builder: MapBuilder
 var current_map := "de_inferno"
 var game_mode := MODE_COMPETITIVE
 var local_team := 0
+var side_swap := false
 var bot_count := 4
 var score: Array[int] = [0, 0]
 var round_number := 1
@@ -40,6 +41,7 @@ var world_environment: WorldEnvironment
 var sun: DirectionalLight3D
 
 var _state_before_pause := GameState.LIVE
+var _bomb_exploding := false
 var _round_end_timer := 0.0
 var _slowmo_until := 0
 var _beep_timer := 0.0
@@ -144,7 +146,8 @@ func apply_graphics_settings() -> void:
 	sun.shadow_enabled = shadow_quality > 0
 	var shadow_sizes := [0, 512, 1024, 2048]
 	var shadow_size: int = shadow_sizes[clampi(shadow_quality, 0, 3)]
-	RenderingServer.directional_shadow_atlas_set_size(shadow_size, shadow_size)
+	if shadow_quality > 0:
+		RenderingServer.directional_shadow_atlas_set_size(shadow_size, shadow_size)
 	var msaa_values := [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X]
 	get_viewport().msaa_3d = msaa_values[clampi(int(SettingsManager.get_value("msaa")), 0, 2)]
 	get_viewport().scaling_3d_scale = float(SettingsManager.get_value("scale_3d"))
@@ -176,12 +179,22 @@ func _clear_match() -> void:
 		if is_instance_valid(effect):
 			(effect as Node).queue_free()
 	_effects.clear()
+	for tracer in _tracer_pool:
+		tracer.visible = false
+	for impact in _impact_pool:
+		impact.visible = false
+	_tracer_life.clear()
+	_impact_life.clear()
+	_tracer_life.resize(_tracer_pool.size())
+	_impact_life.resize(_impact_pool.size())
 	if map_builder != null and is_instance_valid(map_builder):
 		map_builder.queue_free()
 	map_builder = null
 	if menu_pivot != null and is_instance_valid(menu_pivot):
 		menu_pivot.queue_free()
 	menu_pivot = null
+	if menu_camera != null and is_instance_valid(menu_camera):
+		menu_camera.queue_free()
 	menu_camera = null
 	_interact_progress.clear()
 	_interact_mode.clear()
@@ -213,6 +226,7 @@ func start_match(config: Dictionary) -> void:
 	current_map = str(config.get("map", current_map))
 	game_mode = str(config.get("mode", MODE_COMPETITIVE))
 	local_team = int(config.get("team", 0))
+	side_swap = false
 	bot_count = int(config.get("bots", 4))
 	_clear_match()
 	_build_map(current_map)
@@ -283,6 +297,8 @@ func _start_round(first_round: bool = false) -> void:
 	_interact_mode.clear()
 	for fighter in fighters:
 		_revive_fighter(fighter)
+		if fighter is BotAI:
+			(fighter as BotAI).buy_round_loadout()
 	if game_mode in [MODE_COMPETITIVE, MODE_DUO]:
 		_assign_bomb()
 	state = GameState.FREEZE
@@ -292,21 +308,47 @@ func _start_round(first_round: bool = false) -> void:
 		hud.add_chat("Система", "Раунд %d" % round_number, false)
 
 
+func _spawn_position_for(fighter: PlayerController) -> Vector3:
+	var spawn_key := "T" if fighter.team == 0 else "CT"
+	if side_swap:
+		spawn_key = "CT" if fighter.team == 0 else "T"
+	var candidates: Array = map_builder.spawns[spawn_key]
+	if candidates.is_empty():
+		return Vector3(0.0, 0.2, 18.0 if fighter.team == 0 else -18.0)
+	var best: Vector3 = candidates[0]
+	var best_clearance := -1.0
+	for candidate in candidates:
+		var clearance := 999.0
+		for other in fighters:
+			if other == fighter or not other.alive:
+				continue
+			clearance = minf(clearance, (candidate as Vector3).distance_to(other.global_position))
+		if clearance > best_clearance:
+			best_clearance = clearance
+			best = candidate
+	return best
+
+
 func _revive_fighter(fighter: PlayerController) -> void:
 	fighter.alive = true
 	fighter.health = 100
 	fighter.armor = 0
 	fighter.has_helmet = false
 	fighter.has_defuse_kit = false
-	fighter.deaths = fighter.deaths
 	fighter.collision_layer = PhysicsHelper.LAYER_PLAYER
-	fighter.collision_mask = PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE | PhysicsHelper.LAYER_PLAYER
+	fighter.collision_mask = PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE
 	fighter.velocity = Vector3.ZERO
 	fighter.fire_held = false
+	fighter.fire_pressed = false
+	fighter.move_input = Vector2.ZERO
+	fighter.crouching = false
+	fighter.crouch_requested = false
+	fighter.touch_crouch_held = false
+	fighter.touch_walk_held = false
 	fighter.blind_timer = 0.0
-	var spawn_list: Array = map_builder.spawns["T" if fighter.team == 0 else "CT"]
-	if not spawn_list.is_empty():
-		fighter.global_position = spawn_list[randi() % spawn_list.size()] + Vector3(0.0, 0.15, 0.0)
+	fighter.weapons.reloading = false
+	fighter.weapons.zoom_active = false
+	fighter.global_position = _spawn_position_for(fighter) + Vector3(0.0, 0.15, 0.0)
 	if fighter.visual != null:
 		fighter.visual.visible = true
 	for area in fighter.hitboxes.values():
@@ -379,7 +421,9 @@ func _check_round_conditions() -> void:
 			else:
 				alive_ct += 1
 	if planted_bomb == null:
-		if alive_t == 0 and alive_ct > 0:
+		if alive_t == 0 and alive_ct == 0:
+			end_round(1, "draw")
+		elif alive_t == 0 and alive_ct > 0:
 			end_round(1, "elimination")
 		elif alive_ct == 0 and alive_t > 0:
 			end_round(0, "elimination")
@@ -388,6 +432,9 @@ func _check_round_conditions() -> void:
 
 
 func end_round(winner: int, reason: String) -> void:
+	if _bomb_exploding:
+		winner = 0
+		reason = "bomb"
 	if state != GameState.LIVE:
 		return
 	state = GameState.ROUND_END
@@ -419,15 +466,13 @@ func _advance_after_round() -> void:
 		hud.show_match_end(match_winner)
 		return
 	round_number += 1
-	if round_number == int(SettingsManager.get_value("rounds_to_win")) / 2 + 1:
+	if round_number == int(SettingsManager.get_value("rounds_to_win")):
 		_swap_sides()
 	_start_round()
 
 
 func _swap_sides() -> void:
-	local_team = 1 - local_team
-	for fighter in fighters:
-		fighter.team = 1 - fighter.team
+	side_swap = not side_swap
 
 
 func on_fighter_died(victim: PlayerController, killer: PlayerController) -> void:
@@ -511,13 +556,17 @@ func _respawn_arms_race(fighter: PlayerController) -> void:
 func apply_damage(target: PlayerController, amount: int, zone: String, attacker: PlayerController, _weapon_name: String, _headshot: bool) -> void:
 	if target == null or not target.alive or state != GameState.LIVE:
 		return
+	if attacker != null and attacker != target and attacker.team == target.team and not bool(SettingsManager.get_value("friendly_fire")):
+		return
 	target.set_meta("last_hit_zone", zone)
 	target.receive_damage(amount, attacker, zone)
 
 
-func noise(position: Vector3, radius: float) -> void:
+func noise(position: Vector3, radius: float, source: PlayerController = null) -> void:
 	for fighter in fighters:
-		if fighter is BotAI and fighter.alive:
+		if fighter is BotAI and fighter.alive and fighter != source:
+			if source != null and fighter.team == source.team:
+				continue
 			(fighter as BotAI).hear_noise(position, radius)
 
 
@@ -530,6 +579,11 @@ func find_aim_target(shooter: PlayerController, direction: Vector3, max_distance
 		if target == null or target == shooter or not target.alive or target.team == shooter.team:
 			continue
 		var to_target: Vector3 = target.get_center() - origin
+		var space := get_world_3d().direct_space_state
+		if not PhysicsHelper.ray(space, origin, target.get_center(), PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE).is_empty():
+			continue
+		if PhysicsHelper.smoke_between(space, origin, target.get_center()):
+			continue
 		var projection := to_target.dot(direction)
 		if projection <= 0.0 or projection >= best_distance:
 			continue
@@ -567,13 +621,29 @@ func radio_command(command: String) -> void:
 	for fighter in fighters:
 		if fighter is BotAI and fighter.team == local_player.team and fighter.alive:
 			(fighter as BotAI).receive_radio(command)
-	hud.add_chat(local_player.display_name + " [RADIO]", command, true)
+	var labels := {"A": "Идём на A", "B": "Идём на B", "follow": "За мной", "hold": "Держать позицию", "help": "Нужна помощь"}
+	hud.add_chat(local_player.display_name + " [RADIO]", str(labels.get(command, command)), true)
 	AudioEngine.play_2d(&"radio_click", "Radio", -5.0)
 
 
 func request_buy(item_id: String) -> void:
-	if local_player != null and state in [GameState.FREEZE, GameState.LIVE]:
+	if local_player == null or not local_player.alive:
+		return
+	if game_mode == MODE_DEATHMATCH and state == GameState.LIVE:
 		economy.buy(local_player, item_id)
+		return
+	if state == GameState.FREEZE:
+		economy.buy(local_player, item_id)
+		return
+	if state != GameState.LIVE or map_builder == null:
+		return
+	var spawn_key := "T" if local_player.team == 0 else "CT"
+	if side_swap:
+		spawn_key = "CT" if local_player.team == 0 else "T"
+	for spawn in map_builder.spawns[spawn_key]:
+		if local_player.global_position.distance_to(spawn) < 5.0:
+			economy.buy(local_player, item_id)
+			return
 
 
 func spawn_tracer(from: Vector3, to: Vector3) -> void:
@@ -621,7 +691,13 @@ func spawn_impact(position: Vector3, normal: Vector3, _surface: String) -> void:
 	_impact_index = (_impact_index + 1) % _impact_pool.size()
 	var mi := _impact_pool[index]
 	mi.position = position + normal * 0.015
-	mi.look_at(position + normal, normal)
+	var normal_dir := normal.normalized()
+	var up := Vector3.UP
+	if absf(normal_dir.dot(up)) > 0.95:
+		up = Vector3.FORWARD
+	if absf(normal_dir.dot(up)) > 0.95:
+		up = Vector3.RIGHT
+	mi.look_at(position + normal_dir, up)
 	mi.visible = true
 	_impact_life[index] = 5.0
 
@@ -706,6 +782,8 @@ func _update_pickups() -> void:
 			continue
 		for fighter in fighters:
 			if not fighter.alive or fighter.global_position.distance_to(area.global_position) > 1.4:
+				continue
+			if pickup["bomb"] and fighter.team != 0:
 				continue
 			if fighter.is_local and not fighter.interaction_pressed and not bool(SettingsManager.get_value("auto_pickup")):
 				continue
@@ -834,7 +912,9 @@ func explode_bomb() -> void:
 	if planted_bomb == null:
 		return
 	var position := planted_bomb.global_position
+	_bomb_exploding = true
 	grenades.explode("he", position, null)
+	_bomb_exploding = false
 	spawn_bomb_shards(position)
 	if is_instance_valid(planted_bomb):
 		planted_bomb.queue_free()
