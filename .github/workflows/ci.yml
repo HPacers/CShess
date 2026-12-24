@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Godot validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.3
+        env:
+          GODOT_VERSION: 4.3-stable
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -L --fail --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Validate scenes, scripts and match flow
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --editor --quit
+          "$GODOT_BIN" --headless --path . --script tools/validate.gd 2>&1 | tee "$RUNNER_TEMP/cshess-validation.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed to load script' "$RUNNER_TEMP/cshess-validation.log"; then
+            exit 1
+          fi
+          grep -q 'CSSHESS_VALIDATION_OK' "$RUNNER_TEMP/cshess-validation.log"
+
+  android:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 34
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/android-sdk
+        run: |
+          set -euo pipefail
+          if [[ -z "${JAVA_HOME:-}" ]]; then
+            export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          fi
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -L --fail --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/android-commandline.zip" "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+          unzip -q "$RUNNER_TEMP/android-commandline.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - name: Install Gradle 8.7
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-8.7-bin.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+      - name: Install Godot 4.3 and Android export templates
+        env:
+          GODOT_VERSION: 4.3-stable
+          XDG_DATA_HOME: ${{ runner.temp }}/xdg
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot" "$RUNNER_TEMP/godot-templates" "$XDG_DATA_HOME/godot/export_templates/4.3.stable"
+          curl -L --fail --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/godot.zip" "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          curl -L --fail --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/godot-templates.tpz" "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q "$RUNNER_TEMP/godot-templates.tpz" 'templates/android*' -d "$RUNNER_TEMP/godot-templates"
+          cp "$RUNNER_TEMP/godot-templates/templates/android_debug.apk" "$XDG_DATA_HOME/godot/export_templates/4.3.stable/"
+          cp "$RUNNER_TEMP/godot-templates/templates/android_release.apk" "$XDG_DATA_HOME/godot/export_templates/4.3.stable/"
+          cp "$RUNNER_TEMP/godot-templates/templates/android_source.zip" "$XDG_DATA_HOME/godot/export_templates/4.3.stable/"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+          echo "XDG_DATA_HOME=$XDG_DATA_HOME" >> "$GITHUB_ENV"
+      - name: Export and verify debug APK
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/android-sdk
+          XDG_DATA_HOME: ${{ runner.temp }}/xdg
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/gradle-8.7/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/34.0.0:$PATH"
+          ./tools/build_android.sh
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging build/cshess-debug.apk > "$RUNNER_TEMP/cshess-aapt.txt"
+          head -n 4 "$RUNNER_TEMP/cshess-aapt.txt"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/cshess-debug.apk
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cshess-debug-apk
+          path: build/cshess-debug.apk
+          if-no-files-found: error
+          retention-days: 14

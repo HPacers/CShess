@@ -28,6 +28,7 @@ PC testing: WASD, mouse, LMB/RMB, R reload, G grenade, E interact, B buy, V came
 
 ```bash
 godot --headless --path . --editor --quit
+godot --headless --path . --script tools/validate.gd
 godot --headless --path . --quit-after 120
 ```
 
@@ -45,3 +46,5 @@ export ANDROID_HOME=/path/to/android-sdk
 ```
 
 The script imports the project, exports `build/cshess-debug.apk`, and prints its SHA-256 checksum. It uses the standard local Android debug keystore and does not include signing credentials in the repository. Set `OUTPUT_DIR` to change the output directory or `XDG_DATA_HOME` if Godot templates are installed in a custom location.
+
+GitHub Actions runs `tools/validate.gd` and the Android export on pull requests. The signed debug APK is available as the `cshess-debug-apk` workflow artifact; no release is created.
