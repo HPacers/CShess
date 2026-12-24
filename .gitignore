@@ -1,3 +1,7 @@
 .godot/
+build/
+*.apk
+*.aab
 *.tmp
 export_credentials.cfg
+local.properties

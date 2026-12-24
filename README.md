@@ -23,3 +23,16 @@ Tactical 3D chess-piece shooter for Godot 4.3+, designed for landscape Android s
 - `scripts/ui/HUDManager.gd` — menu, HUD, touch controls, buy menu and settings editors.
 
 PC testing: WASD, mouse, LMB/RMB, R reload, G grenade, E interact, B buy, V camera, Tab scoreboard, Esc pause. Touch controls are created at runtime.
+
+## Android debug APK
+
+Requirements: Godot 4.3+, JDK 17, Android SDK (platform 34 and build-tools 34.0.0), Gradle 8.x, and Godot 4.3 Android export templates.
+
+```bash
+export GODOT_BIN=/path/to/godot
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk
+./tools/build_android.sh
+```
+
+The script imports the project, exports `build/cshess-debug.apk`, and prints its SHA-256 checksum. It uses the standard local Android debug keystore and does not include signing credentials in the repository. Set `OUTPUT_DIR` to change the output directory or `XDG_DATA_HOME` if Godot templates are installed in a custom location.
