@@ -76,6 +76,25 @@ const RELOAD_TIMES := {
 	"ak47": 2.4, "m4a4": 2.6, "m4a1s": 2.5, "awp": 3.1
 }
 
+const WORLD_TRANSFORMS := {
+	"default": {"position": Vector3(0.0, 0.0, 0.0), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.48},
+	"knife": {"position": Vector3(0.0, 0.0, -0.08), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.5},
+	"knife_gold": {"position": Vector3(0.0, 0.0, -0.08), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.5},
+	"awp": {"position": Vector3(0.0, 0.02, -0.12), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.58},
+	"ak47": {"position": Vector3(0.0, 0.02, -0.1), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.55},
+	"m4a4": {"position": Vector3(0.0, 0.02, -0.1), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.55},
+	"m4a1s": {"position": Vector3(0.0, 0.02, -0.1), "rotation": Vector3(0.0, PI, 0.0), "scale": 0.55}
+}
+
+const VIEW_TRANSFORMS := {
+	"default": {"offset": Vector3.ZERO, "rotation": Vector3.ZERO},
+	"knife": {"offset": Vector3(0.02, -0.03, 0.08), "rotation": Vector3(0.0, -0.15, 0.0)},
+	"awp": {"offset": Vector3(0.0, -0.02, -0.08), "rotation": Vector3(0.0, 0.0, 0.0)},
+	"glock": {"offset": Vector3(0.0, 0.02, 0.08), "rotation": Vector3(0.0, 0.0, 0.0)},
+	"usp": {"offset": Vector3(0.0, 0.02, 0.08), "rotation": Vector3(0.0, 0.0, 0.0)},
+	"deagle": {"offset": Vector3(0.0, 0.02, 0.06), "rotation": Vector3(0.0, 0.0, 0.0)}
+}
+
 var fighter: PlayerController
 var current_id := "knife"
 var mag_ammo: Dictionary = {}
@@ -93,6 +112,7 @@ var viewmodel_root: Node3D
 var viewmodel: Node3D
 var viewmodel_viewport: SubViewport
 var viewmodel_camera: Camera3D
+var world_weapon: Node3D
 var _kick := 0.0
 var _bob := 0.0
 var _inspect_t := 0.0
@@ -106,6 +126,8 @@ func setup(fighter_ref: PlayerController) -> void:
 	name = "WeaponSystem"
 	if fighter.is_local:
 		_setup_viewmodel()
+	else:
+		_rebuild_world_model()
 
 
 func _setup_viewmodel() -> void:
@@ -135,6 +157,7 @@ func _setup_viewmodel() -> void:
 	viewmodel_camera.near = 0.01
 	viewmodel_camera.far = 10.0
 	viewmodel_viewport.add_child(viewmodel_camera)
+	viewmodel_camera.current = true
 	viewmodel_root = Node3D.new()
 	viewmodel_viewport.add_child(viewmodel_root)
 	_rebuild_viewmodel()
@@ -145,6 +168,7 @@ func get_viewmodel_viewport() -> SubViewport:
 
 
 func _rebuild_viewmodel() -> void:
+	_rebuild_world_model()
 	if viewmodel_root == null:
 		return
 	for child in viewmodel_root.get_children():
@@ -152,10 +176,36 @@ func _rebuild_viewmodel() -> void:
 	viewmodel = AssetManager.instantiate_weapon(str(MODEL_FILES.get(current_id, current_id)))
 	viewmodel.scale = Vector3.ONE * 0.85
 	var left := bool(SettingsManager.get_value("left_handed"))
-	viewmodel_root.position = Vector3(-0.24 if left else 0.24, -0.2, -0.5)
-	viewmodel_root.rotation = Vector3(0.0, 0.0, 0.0)
+	var view_transform: Dictionary = VIEW_TRANSFORMS.get(current_id, VIEW_TRANSFORMS["default"])
+	var offset: Vector3 = view_transform["offset"]
+	var view_rotation: Vector3 = view_transform["rotation"]
+	viewmodel_root.position = Vector3(-0.24 if left else 0.24, -0.2, -0.5) + offset
+	viewmodel_root.rotation = view_rotation
 	viewmodel_root.add_child(viewmodel)
 	_draw_t = 0.25
+
+
+func _rebuild_world_model() -> void:
+	if fighter == null or fighter.figure == null:
+		return
+	if world_weapon != null and is_instance_valid(world_weapon):
+		world_weapon.queue_free()
+	world_weapon = null
+	var socket := fighter.get_weapon_socket()
+	if socket == null:
+		return
+	world_weapon = AssetManager.instantiate_weapon(str(MODEL_FILES.get(current_id, current_id)))
+	var world_transform: Dictionary = WORLD_TRANSFORMS.get(current_id, WORLD_TRANSFORMS["default"])
+	world_weapon.position = world_transform["position"]
+	world_weapon.rotation = world_transform["rotation"]
+	world_weapon.scale = Vector3.ONE * float(world_transform["scale"])
+	socket.add_child(world_weapon)
+	update_world_weapon_visibility()
+
+
+func update_world_weapon_visibility() -> void:
+	if world_weapon != null and is_instance_valid(world_weapon):
+		world_weapon.visible = not fighter.is_local or fighter.third_person
 
 
 func def() -> Dictionary:
@@ -184,6 +234,8 @@ func remove_weapon(id: String) -> void:
 		return
 	owned.erase(id)
 	if current_id == id:
+		reloading = false
+		zoom_active = false
 		switch_to("knife")
 
 
@@ -204,7 +256,7 @@ func switch_to(id: String) -> void:
 	recoil_shot = 0
 	_rebuild_viewmodel()
 	if fighter.is_local:
-		AudioEngine.play_2d(&"ui_click", "SFX", -10.0)
+		AudioEngine.play_3d(&"draw", fighter.global_position, -8.0)
 
 
 func next_weapon(direction: int) -> void:
@@ -219,16 +271,16 @@ func next_weapon(direction: int) -> void:
 
 
 func can_fire() -> bool:
-	if reloading or not fighter.alive or fighter.game.state != fighter.game.GameState.LIVE:
+	if reloading or not fighter.alive or fighter.game.state != GameEngine.GameState.LIVE:
 		return false
-	if current_id != "knife" and ammo_in_mag() <= 0:
+	if current_id not in ["knife", "knife_gold"] and ammo_in_mag() <= 0:
 		return false
 	return fighter.game.time >= next_fire
 
 
 func try_fire(aim_dir: Vector3) -> void:
 	if not can_fire():
-		if fighter.is_local and trigger_held and not reloading and ammo_in_mag() == 0 and current_id != "knife":
+		if fighter.is_local and trigger_held and not reloading and ammo_in_mag() == 0 and current_id not in ["knife", "knife_gold"]:
 			AudioEngine.play_2d(&"empty", "SFX", -6.0)
 			start_reload()
 		return
@@ -236,14 +288,20 @@ func try_fire(aim_dir: Vector3) -> void:
 	var interval := 60.0 / float(d["rpm"])
 	next_fire = fighter.game.time + interval
 	trigger_held = true
-	if current_id != "knife":
+	if current_id not in ["knife", "knife_gold"]:
 		mag_ammo[current_id] = ammo_in_mag() - 1
 	var origin: Vector3 = fighter.get_aim_origin()
 	var muzzle := origin + aim_dir * 0.4
 	if not fighter.is_local:
-		var socket := fighter.get_weapon_socket()
-		if socket != null:
-			muzzle = socket.global_position
+		var muzzle_node: Node3D = null
+		if world_weapon != null:
+			muzzle_node = world_weapon.get_meta("muzzle", null) as Node3D
+		if muzzle_node != null and is_instance_valid(muzzle_node):
+			muzzle = muzzle_node.global_position
+		else:
+			var socket := fighter.get_weapon_socket()
+			if socket != null:
+				muzzle = socket.global_position
 	var spread := float(d["spread"])
 	if fighter.crouching:
 		spread *= 0.6
@@ -296,7 +354,7 @@ func _apply_spread(dir: Vector3, spread_degrees: float) -> Vector3:
 
 
 func start_reload() -> void:
-	if reloading or current_id == "knife":
+	if reloading or current_id in ["knife", "knife_gold"]:
 		return
 	var d := def()
 	if ammo_in_mag() >= int(d["mag"]) or reserve() <= 0:
@@ -334,6 +392,8 @@ func toggle_zoom() -> void:
 		if zoom_level >= levels.size():
 			zoom_active = false
 			zoom_level = 0
+	if zoom_active:
+		AudioEngine.play_3d(&"zoom", fighter.global_position, -6.0)
 
 
 func current_zoom() -> float:
@@ -352,7 +412,7 @@ func drop_current() -> void:
 	if current_id == "knife" or current_id == "knife_gold":
 		return
 	var id := current_id
-	fighter.game.spawn_pickup(fighter.global_position + Vector3(0.0, 0.3, 0.0), id, mag_ammo.get(id, 0), reserve_ammo.get(id, 0))
+	fighter.game.spawn_pickup(fighter.global_position + Vector3(0.0, 0.3, 0.0), id, mag_ammo.get(id, 0), reserve_ammo.get(id, 0), fighter)
 	remove_weapon(id)
 
 
@@ -367,12 +427,19 @@ func _process(delta: float) -> void:
 		_inspect_t = maxf(_inspect_t - delta, 0.0)
 	if _draw_t > 0.0:
 		_draw_t = maxf(_draw_t - delta, 0.0)
+	if fighter.is_local and fighter.camera != null:
+		fighter.camera.fov = float(SettingsManager.get_value("fov")) / current_zoom()
+	update_world_weapon_visibility()
 	if viewmodel_root == null or not fighter.is_local:
 		return
 	_bob += delta * (2.0 + fighter.velocity.length() * 1.4)
 	var move_amount := clampf(fighter.velocity.length() / 6.0, 0.0, 1.0)
 	var left := bool(SettingsManager.get_value("left_handed"))
 	var base_x := -0.24 if left else 0.24
+	var view_transform: Dictionary = VIEW_TRANSFORMS.get(current_id, VIEW_TRANSFORMS["default"])
+	var view_offset: Vector3 = view_transform["offset"]
+	var base_position: Vector3 = Vector3(base_x, -0.2, -0.5) + view_offset
+	var base_rotation: Vector3 = view_transform["rotation"]
 	var bob_pos := Vector3(sin(_bob) * 0.012 * move_amount, absf(cos(_bob)) * 0.012 * move_amount, 0.0)
 	var kick_pos := Vector3(0.0, 0.0, _kick * 0.07)
 	var reload_pos := Vector3.ZERO
@@ -386,6 +453,6 @@ func _process(delta: float) -> void:
 		var phase := 1.0 - _inspect_t / 1.6
 		inspect_rot = Vector3(sin(phase * PI) * 0.4, sin(phase * PI * 2.0) * 0.8, sin(phase * PI) * 0.3)
 	var draw_offset := _draw_t * 0.6
-	viewmodel_root.position = Vector3(base_x, -0.2 - draw_offset, -0.5) + bob_pos + kick_pos + reload_pos
-	viewmodel_root.rotation = reload_rot + inspect_rot + Vector3(_kick * 0.12, 0.0, 0.0)
+	viewmodel_root.position = base_position + Vector3(0.0, -draw_offset, 0.0) + bob_pos + kick_pos + reload_pos
+	viewmodel_root.rotation = base_rotation + reload_rot + inspect_rot + Vector3(_kick * 0.12, 0.0, 0.0)
 	viewmodel_root.visible = not zoom_active

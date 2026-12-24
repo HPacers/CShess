@@ -31,8 +31,28 @@ func configure_ai(level: int) -> void:
 	path_timer = 0.0
 	reaction_timer = randf_range(0.1, 0.5)
 	burst_cooldown = randf_range(0.1, 0.5)
-	weapons.give_weapon("p250")
-	weapons.switch_to("p250")
+	if not weapons.has_weapon("p250") and not weapons.has_weapon("glock") and not weapons.has_weapon("usp"):
+		var initial_weapon := "glock" if team == 0 else "p250"
+		weapons.give_weapon(initial_weapon)
+		weapons.switch_to(initial_weapon)
+
+
+func buy_round_loadout() -> void:
+	if game == null or game.economy == null:
+		return
+	var preferred := "ak47" if team == 0 else "m4a4"
+	var secondary := "mp9" if team == 0 else "mac10"
+	if game.economy.can_buy(self, preferred):
+		game.economy.buy(self, preferred)
+	elif game.economy.can_buy(self, secondary):
+		game.economy.buy(self, secondary)
+	if game.economy.can_buy(self, "vest_helm"):
+		game.economy.buy(self, "vest_helm")
+	elif game.economy.can_buy(self, "vest"):
+		game.economy.buy(self, "vest")
+	for grenade in ["smoke", "flash", "he"]:
+		if grenade_count() < 3 and game.economy.can_buy(self, grenade):
+			game.economy.buy(self, grenade)
 
 
 func set_objective(point_name: String) -> void:
@@ -76,6 +96,7 @@ func receive_radio(command: String) -> void:
 			radio_mode = "hold"
 		"follow":
 			radio_mode = "follow"
+			path_timer = 0.0
 		"help":
 			investigate_position = game.local_player.global_position if game.local_player != null else global_position
 			investigate_timer = 8.0
@@ -94,7 +115,7 @@ func hear_noise(position: Vector3, radius: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not alive or game == null:
 		return
-	if game.state != game.GameState.LIVE:
+	if game.state != GameEngine.GameState.LIVE:
 		super._physics_process(delta)
 		return
 	think_timer -= delta
@@ -121,11 +142,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _think() -> void:
+	var previous_target := target
 	target = _find_visible_enemy()
 	if target != null:
 		_last_seen_position = target.global_position
 		_has_target_memory = true
-		reaction_timer = lerpf(0.55, 0.08, float(difficulty) / 3.0) + randf_range(0.0, 0.18)
+		if target != previous_target:
+			reaction_timer = lerpf(0.55, 0.08, float(difficulty) / 3.0) + randf_range(0.0, 0.18)
 		if callout_cooldown <= 0.0 and randf() < 0.22:
 			callout_cooldown = randf_range(5.0, 10.0)
 			game.bot_callout(self, _spotting_line())
@@ -183,6 +206,8 @@ func _update_aim(delta: float) -> void:
 func _update_movement(delta: float) -> void:
 	if radio_mode == "hold" and hold_position != Vector3.ZERO:
 		objective_position = hold_position
+	if radio_mode == "follow" and game.local_player != null and is_instance_valid(game.local_player):
+		objective_position = game.local_player.global_position
 	if game.planted_bomb != null:
 		if team == 1:
 			objective_position = game.planted_bomb.global_position
@@ -196,7 +221,7 @@ func _update_movement(delta: float) -> void:
 			strafe_direction *= -1.0
 		var to_target := (target.global_position - global_position).normalized()
 		var side := Vector3(-to_target.z, 0.0, to_target.x) * strafe_direction
-		move_input = Vector2(side.dot(transform.basis.x), side.dot(-transform.basis.z))
+		move_input = Vector2(side.dot(transform.basis.x), side.dot(transform.basis.z))
 		if health < 30:
 			move_input = -move_input
 		walk_requested = false
@@ -214,7 +239,7 @@ func _update_movement(delta: float) -> void:
 		path_index += 1
 		return
 	var direction := (flat_target - global_position).normalized()
-	move_input = Vector2(direction.dot(transform.basis.x), direction.dot(-transform.basis.z))
+	move_input = Vector2(direction.dot(transform.basis.x), direction.dot(transform.basis.z))
 	if move_input.length() > 1.0:
 		move_input = move_input.normalized()
 
@@ -224,7 +249,7 @@ func _update_shooting(delta: float) -> void:
 	if target == null or not is_instance_valid(target) or not target.alive or reaction_timer > 0.0:
 		fire_held = false
 		return
-	if weapons.ammo_in_mag() <= 0 and weapons.current_id != "knife":
+	if weapons.ammo_in_mag() <= 0 and weapons.current_id not in ["knife", "knife_gold"]:
 		weapons.start_reload()
 		fire_held = false
 		return
@@ -244,6 +269,8 @@ func _update_shooting(delta: float) -> void:
 
 
 func _update_bomb_behavior() -> void:
+	interaction_held = false
+	interaction_pressed = false
 	if game.planted_bomb != null:
 		if team == 1 and global_position.distance_to(game.planted_bomb.global_position) < 2.0:
 			interaction_held = true
@@ -264,11 +291,18 @@ func bomb_carrier_is_self() -> bool:
 
 
 func _spotting_line() -> String:
+	var figure_names := {"pawn": "Пешка", "knight": "Конь", "bishop": "Слон", "rook": "Ладья", "queen": "Ферзь", "king": "Король"}
+	var figure_name: String = figure_names.get(figure_kind, "Фигура")
+	var place := objective
+	if target != null and is_instance_valid(target) and game.map_builder != null:
+		var callout := game.map_builder.current_callout(target.global_position)
+		if not callout.is_empty():
+			place = callout
 	var lines := [
-		"Противник на %s!" % objective,
-		"Прикройте линию!",
+		"%s на %s!" % [figure_name, place],
+		"Прикройте %s!" % figure_name,
 		"Вижу фигуру, держим!",
-		"Нужна помощь на %s!" % objective
+		"Нужна помощь на %s!" % place
 	]
 	return lines[randi() % lines.size()]
 

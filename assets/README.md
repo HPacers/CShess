@@ -36,7 +36,7 @@ The same names also work with `.gltf` or `.scene`. Models are normalized to figu
 - `ak47.glb`, `m4a4.glb`, `m4a1s.glb`, `awp.glb`, `knife.glb`
 - `c4.glb`, `smoke.glb`, `flashbang.glb`, `he_grenade.glb`, `molotov.glb`
 
-Optional nodes in a weapon model: `MuzzlePoint` (or `Muzzle`) and `EjectPoint`. The loader adds `MuzzlePoint` when the model does not provide one. Viewmodel/world transforms can be adjusted in the imported scene; the runtime viewmodel is isolated in a `SubViewport`.
+Optional nodes in a weapon model: `MuzzlePoint` (or `Muzzle`) and `EjectPoint`. The loader adds `MuzzlePoint` when the model does not provide one. Per-weapon world and viewmodel transforms are configured in `WeaponSystem.WORLD_TRANSFORMS` and `WeaponSystem.VIEW_TRANSFORMS`; the runtime viewmodel is isolated in a `SubViewport`.
 
 ### Modular map props — `res://assets/models/props/`
 
@@ -74,7 +74,7 @@ The audio loader also accepts `_1`, `_2`, `_3` suffixes for random variants, for
 
 ### `res://assets/audio/weapons/`
 
-`ak47`, `m4a4`, `m4a1s`, `awp`, `deagle`, `usps`, `glock18`, `p250`, `mp9`, `mac10`, `p90`, `nova`, `knife`, `reload`, `empty`.
+`ak47`, `m4a4`, `m4a1s`, `awp`, `deagle`, `usps`, `glock18`, `p250`, `mp9`, `mac10`, `p90`, `nova`, `knife`, `reload`, `empty`, `draw` (или `equip`), `awp_zoom` (или `zoom`).
 
 ### `res://assets/audio/combat/`
 
@@ -82,7 +82,7 @@ The audio loader also accepts `_1`, `_2`, `_3` suffixes for random variants, for
 
 ### `res://assets/audio/grenades/`
 
-`explosion` (or `he`), `smoke` (or `smoke_hiss`), `flash` (or `ring`), `fire` (or `molotov`).
+`explosion` (or `he`), `smoke` (or `smoke_hiss`), `flash` (or `ring`), `fire` (or `molotov`), `bounce` (or `grenade_bounce`).
 
 ### `res://assets/audio/footsteps/`
 

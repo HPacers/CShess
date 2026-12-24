@@ -189,6 +189,7 @@ func instantiate_figure(kind: String, team: int) -> Node3D:
 	var root: Node3D
 	if scene == null:
 		root = _proxy_mesh("figure", TEXTURE_COLORS["chess_dark_wood"] if team == 0 else TEXTURE_COLORS["chess_marble"])
+		normalize_model(root, float(FIGURE_HEIGHTS.get(kind, 1.2)))
 	else:
 		root = scene.instantiate() as Node3D
 		if root == null:
@@ -197,6 +198,8 @@ func instantiate_figure(kind: String, team: int) -> Node3D:
 		var material := get_material("chess_dark_wood" if team == 0 else "chess_marble")
 		_apply_material_recursive(root, material)
 		normalize_model(root, float(FIGURE_HEIGHTS.get(kind, 1.2)))
+	if kind == "king":
+		_add_king_aura(root, team)
 	var socket := Node3D.new()
 	socket.name = "WeaponSocket"
 	socket.position = Vector3(0.22, 1.0, -0.25)
@@ -218,12 +221,36 @@ func instantiate_figure(kind: String, team: int) -> Node3D:
 	return root
 
 
+func _add_king_aura(root: Node3D, team: int) -> void:
+	var ring := MeshInstance3D.new()
+	ring.name = "KingAura"
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.42
+	torus.outer_radius = 0.54
+	torus.rings = 24
+	torus.ring_segments = 8
+	ring.mesh = torus
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color(1.0, 0.78, 0.2) if team == 0 else Color(0.25, 0.65, 1.0)
+	material.emission_enabled = true
+	material.emission = material.albedo_color
+	material.emission_energy_multiplier = 1.5
+	ring.material_override = material
+	ring.position.y = 0.035
+	root.add_child(ring)
+
+
 func instantiate_weapon(id: String) -> Node3D:
 	var root := instantiate_model("weapons", id, "weapon")
-	var muzzle := Node3D.new()
-	muzzle.name = "MuzzlePoint"
-	muzzle.position = Vector3(0.0, 0.03, -0.65)
-	root.add_child(muzzle)
+	var muzzle := root.find_child("MuzzlePoint", true, false) as Node3D
+	if muzzle == null:
+		muzzle = root.find_child("Muzzle", true, false) as Node3D
+	if muzzle == null:
+		muzzle = Node3D.new()
+		muzzle.name = "MuzzlePoint"
+		muzzle.position = Vector3(0.0, 0.03, -0.65)
+		root.add_child(muzzle)
 	root.set_meta("muzzle", muzzle)
 	return root
 
