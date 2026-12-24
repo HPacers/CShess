@@ -31,8 +31,10 @@ func configure_ai(level: int) -> void:
 	path_timer = 0.0
 	reaction_timer = randf_range(0.1, 0.5)
 	burst_cooldown = randf_range(0.1, 0.5)
-	weapons.give_weapon("p250")
-	weapons.switch_to("p250")
+	if not weapons.has_weapon("p250") and not weapons.has_weapon("glock") and not weapons.has_weapon("usp"):
+		var initial_weapon := "glock" if team == 0 else "p250"
+		weapons.give_weapon(initial_weapon)
+		weapons.switch_to(initial_weapon)
 
 
 func buy_round_loadout() -> void:
@@ -247,7 +249,7 @@ func _update_shooting(delta: float) -> void:
 	if target == null or not is_instance_valid(target) or not target.alive or reaction_timer > 0.0:
 		fire_held = false
 		return
-	if weapons.ammo_in_mag() <= 0 and weapons.current_id != "knife":
+	if weapons.ammo_in_mag() <= 0 and weapons.current_id not in ["knife", "knife_gold"]:
 		weapons.start_reload()
 		fire_held = false
 		return

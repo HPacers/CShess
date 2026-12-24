@@ -155,7 +155,7 @@ func _build_main_menu() -> void:
 	_map_option = _menu_option(play_panel, "Карта", MapBuilder.MAP_IDS, MapBuilder.MAP_NAMES, 30)
 	_mode_option = _menu_option(play_panel, "Режим", ["competitive", "duo", "deathmatch", "arms_race"], {"competitive": "Соревновательный 5x5", "duo": "Напарники 2x2", "deathmatch": "Бой насмерть", "arms_race": "Гонка вооружений"}, 90)
 	_team_option = _menu_option(play_panel, "Сторона", [0, 1], {0: "Чёрные (T)", 1: "Белые (CT)"}, 150)
-	_bots_option = _menu_option(play_panel, "Боты", [2, 4, 6], {2: "2 на команду", 4: "4 на команду", 6: "6 на команду"}, 210)
+	_bots_option = _menu_option(play_panel, "Боты", [2, 4], {2: "3 на команду", 4: "5 на команду"}, 210)
 	_button(play_panel, "Начать матч", Rect2(25, 285, 300, 58), _on_start_pressed)
 	_button(play_panel, "Сбросить настройки", Rect2(350, 285, 300, 58), func() -> void: SettingsManager.reset_all(); game.apply_graphics_settings())
 	stats_panel = _panel(main_menu, Rect2(430, 90, 760, 540))
@@ -192,7 +192,7 @@ func _on_start_pressed() -> void:
 	var map_ids: Array = MapBuilder.MAP_IDS
 	var modes: Array = ["competitive", "duo", "deathmatch", "arms_race"]
 	var teams: Array = [0, 1]
-	var bots: Array = [2, 4, 6]
+	var bots: Array = [2, 4]
 	var config := {
 		"map": map_ids[_map_option.selected],
 		"mode": modes[_mode_option.selected],
@@ -566,6 +566,11 @@ func show_main_menu() -> void:
 	scoreboard.visible = false
 	scope_overlay.visible = false
 	viewmodel_display.visible = false
+	layout_panel.visible = false
+	radio_panel.visible = false
+	layout_editor = false
+	flash_overlay.color.a = 0.0
+	blind_overlay.color.a = 0.0
 
 
 func show_game() -> void:

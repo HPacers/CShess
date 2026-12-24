@@ -227,6 +227,9 @@ func start_match(config: Dictionary) -> void:
 	game_mode = str(config.get("mode", MODE_COMPETITIVE))
 	local_team = int(config.get("team", 0))
 	side_swap = false
+	Engine.time_scale = 1.0
+	_slowmo_until = 0
+	get_tree().paused = false
 	bot_count = int(config.get("bots", 4))
 	_clear_match()
 	_build_map(current_map)
@@ -235,7 +238,7 @@ func start_match(config: Dictionary) -> void:
 	match_winner = -1
 	round_winner = -1
 	var starting_money := int(SettingsManager.get_value("start_money"))
-	var total_fighters := clampi(bot_count * 2 + 2, 4, 10)
+	var total_fighters := clampi((bot_count + 1) * 2, 4, 10)
 	if game_mode == MODE_DUO:
 		total_fighters = 4
 	elif game_mode in [MODE_DEATHMATCH, MODE_ARMS_RACE]:
@@ -319,22 +322,24 @@ func _spawn_position_for(fighter: PlayerController) -> Vector3:
 	var best_clearance := -1.0
 	for candidate in candidates:
 		var clearance := 999.0
+		var candidate_position: Vector3 = candidate
 		for other in fighters:
 			if other == fighter or not other.alive:
 				continue
-			clearance = minf(clearance, (candidate as Vector3).distance_to(other.global_position))
+			clearance = minf(clearance, candidate_position.distance_to(other.global_position))
 		if clearance > best_clearance:
 			best_clearance = clearance
 			best = candidate
 	return best
 
 
-func _revive_fighter(fighter: PlayerController) -> void:
+func _revive_fighter(fighter: PlayerController, reset_equipment: bool = false) -> void:
 	fighter.alive = true
 	fighter.health = 100
-	fighter.armor = 0
-	fighter.has_helmet = false
-	fighter.has_defuse_kit = false
+	if reset_equipment:
+		fighter.armor = 0
+		fighter.has_helmet = false
+		fighter.has_defuse_kit = false
 	fighter.collision_layer = PhysicsHelper.LAYER_PLAYER
 	fighter.collision_mask = PhysicsHelper.LAYER_WORLD | PhysicsHelper.LAYER_PENETRABLE
 	fighter.velocity = Vector3.ZERO
@@ -545,7 +550,7 @@ func _respawn_deathmatch(fighter: PlayerController) -> void:
 	var timer := get_tree().create_timer(1.5)
 	timer.timeout.connect(func() -> void:
 		if is_instance_valid(fighter) and state == GameState.LIVE:
-			_revive_fighter(fighter)
+			_revive_fighter(fighter, true)
 	)
 
 
@@ -669,7 +674,7 @@ func spawn_tracer(from: Vector3, to: Vector3) -> void:
 	var mi := _tracer_pool[index]
 	var direction := (to - from).normalized()
 	mi.transform = Transform3D(Basis(Quaternion(Vector3.UP, direction)), (from + to) * 0.5)
-	mi.scale = Vector3.ONE * from.distance_to(to)
+	mi.scale = Vector3(1.0, from.distance_to(to), 1.0)
 	mi.visible = true
 	_tracer_life[index] = 0.08
 
@@ -753,7 +758,7 @@ func spawn_shards(center: Vector3, color: Color, amount: int) -> void:
 		tween.tween_callback(body.queue_free)
 
 
-func spawn_pickup(position: Vector3, weapon_id: String, mag: int, reserve_ammo: int) -> void:
+func spawn_pickup(position: Vector3, weapon_id: String, mag: int, reserve_ammo: int, owner: PlayerController = null) -> void:
 	var area := Area3D.new()
 	area.position = position
 	area.collision_layer = 0
@@ -764,7 +769,7 @@ func spawn_pickup(position: Vector3, weapon_id: String, mag: int, reserve_ammo: 
 	model.scale = Vector3.ONE * 0.65
 	area.add_child(model)
 	add_child(area)
-	_pickups.append({"area": area, "weapon": weapon_id, "mag": mag, "reserve": reserve_ammo, "bomb": false})
+	_pickups.append({"area": area, "weapon": weapon_id, "mag": mag, "reserve": reserve_ammo, "bomb": false, "owner": owner, "created": Time.get_ticks_msec()})
 
 
 func _clear_pickups() -> void:
@@ -784,6 +789,8 @@ func _update_pickups() -> void:
 			if not fighter.alive or fighter.global_position.distance_to(area.global_position) > 1.4:
 				continue
 			if pickup["bomb"] and fighter.team != 0:
+				continue
+			if pickup.has("owner") and pickup["owner"] == fighter and Time.get_ticks_msec() - int(pickup["created"]) < 1000:
 				continue
 			if fighter.is_local and not fighter.interaction_pressed and not bool(SettingsManager.get_value("auto_pickup")):
 				continue
@@ -923,8 +930,9 @@ func explode_bomb() -> void:
 
 
 func defuse_bomb(fighter: PlayerController) -> void:
-	if planted_bomb == null:
+	if planted_bomb == null or fighter == null:
 		return
+	fighter.has_defuse_kit = false
 	economy.on_defuse(fighter)
 	if is_instance_valid(planted_bomb):
 		planted_bomb.queue_free()

@@ -157,6 +157,7 @@ func _setup_viewmodel() -> void:
 	viewmodel_camera.near = 0.01
 	viewmodel_camera.far = 10.0
 	viewmodel_viewport.add_child(viewmodel_camera)
+	viewmodel_camera.current = true
 	viewmodel_root = Node3D.new()
 	viewmodel_viewport.add_child(viewmodel_root)
 	_rebuild_viewmodel()
@@ -233,6 +234,8 @@ func remove_weapon(id: String) -> void:
 		return
 	owned.erase(id)
 	if current_id == id:
+		reloading = false
+		zoom_active = false
 		switch_to("knife")
 
 
@@ -270,14 +273,14 @@ func next_weapon(direction: int) -> void:
 func can_fire() -> bool:
 	if reloading or not fighter.alive or fighter.game.state != GameEngine.GameState.LIVE:
 		return false
-	if current_id != "knife" and ammo_in_mag() <= 0:
+	if current_id not in ["knife", "knife_gold"] and ammo_in_mag() <= 0:
 		return false
 	return fighter.game.time >= next_fire
 
 
 func try_fire(aim_dir: Vector3) -> void:
 	if not can_fire():
-		if fighter.is_local and trigger_held and not reloading and ammo_in_mag() == 0 and current_id != "knife":
+		if fighter.is_local and trigger_held and not reloading and ammo_in_mag() == 0 and current_id not in ["knife", "knife_gold"]:
 			AudioEngine.play_2d(&"empty", "SFX", -6.0)
 			start_reload()
 		return
@@ -285,7 +288,7 @@ func try_fire(aim_dir: Vector3) -> void:
 	var interval := 60.0 / float(d["rpm"])
 	next_fire = fighter.game.time + interval
 	trigger_held = true
-	if current_id != "knife":
+	if current_id not in ["knife", "knife_gold"]:
 		mag_ammo[current_id] = ammo_in_mag() - 1
 	var origin: Vector3 = fighter.get_aim_origin()
 	var muzzle := origin + aim_dir * 0.4
@@ -351,7 +354,7 @@ func _apply_spread(dir: Vector3, spread_degrees: float) -> Vector3:
 
 
 func start_reload() -> void:
-	if reloading or current_id == "knife":
+	if reloading or current_id in ["knife", "knife_gold"]:
 		return
 	var d := def()
 	if ammo_in_mag() >= int(d["mag"]) or reserve() <= 0:
@@ -409,7 +412,7 @@ func drop_current() -> void:
 	if current_id == "knife" or current_id == "knife_gold":
 		return
 	var id := current_id
-	fighter.game.spawn_pickup(fighter.global_position + Vector3(0.0, 0.3, 0.0), id, mag_ammo.get(id, 0), reserve_ammo.get(id, 0))
+	fighter.game.spawn_pickup(fighter.global_position + Vector3(0.0, 0.3, 0.0), id, mag_ammo.get(id, 0), reserve_ammo.get(id, 0), fighter)
 	remove_weapon(id)
 
 
